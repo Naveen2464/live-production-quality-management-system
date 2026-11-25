@@ -178,12 +178,14 @@ in
 let
     Source = Value.NativeQuery(
         PostgreSQL.Database(ServerName, DatabaseName),
-        "SELECT production_run_key, date_key, production_date, machine_key, frame_key, shift_key, customer_key, operator_key, supervisor_key, approved_by_key, static_time_minutes, mounting_time_minutes, rotational_time_minutes, dismantling_time_minutes, total_testing_time_minutes, cycle_time_hours, rework_time_minutes, test_result, approval_status, is_pass, is_fail, is_nc_raised, is_approved, is_pending, is_rejected, created_at, updated_at FROM vw_fact_production",
+        "SELECT production_run_key, wo_number, motor_serial_number, date_key, production_date, machine_key, frame_key, shift_key, customer_key, operator_key, supervisor_key, approved_by_key, static_time_minutes, mounting_time_minutes, rotational_time_minutes, dismantling_time_minutes, total_testing_time_minutes, cycle_time_hours, rework_time_minutes, test_result, approval_status, is_pass, is_fail, is_nc_raised, is_approved, is_pending, is_rejected, created_at, updated_at FROM vw_fact_production",
         null,
         [EnableFolding = true]
     ),
     #"Changed Type" = Table.TransformColumnTypes(Source, {
         {"production_run_key", Int64.Type},
+        {"wo_number", type text},
+        {"motor_serial_number", type text},
         {"date_key", Int64.Type},
         {"production_date", type date},
         {"machine_key", Int64.Type},

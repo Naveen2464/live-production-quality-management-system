@@ -194,3 +194,57 @@ RETURN
         BLANK()
     )
 
+// =================================================================================
+// 5. EXTENDED ENTERPRISE & QUALITY PERFORMANCE MEASURES
+// =================================================================================
+
+/// <summary>
+/// 17. Total Rework Hours
+/// Cumulative repair and rectification hours logged across all rework jobs.
+/// Formula: DIVIDE([Total Rework Minutes], 60.0, BLANK())
+/// </summary>
+Total Rework Hours = 
+DIVIDE([Total Rework Minutes], 60.0, BLANK())
+
+/// <summary>
+/// 18. Rework Rate
+/// Percentage of production runs requiring rework intervention.
+/// Formula: DIVIDE(CALCULATE([Total Production Runs], vw_fact_production[rework_time_minutes] > 0), [Total Production Runs], BLANK())
+/// Format: 0.0%
+/// </summary>
+Rework Rate = 
+DIVIDE(
+    CALCULATE([Total Production Runs], 'vw_fact_production'[rework_time_minutes] > 0),
+    [Total Production Runs],
+    BLANK()
+)
+
+/// <summary>
+/// 19. First Pass Yield (FPY)
+/// Percentage of motor runs that pass testing without triggering a non-conformance ticket.
+/// Formula: DIVIDE(CALCULATE([Total Production Runs], vw_fact_production[is_pass] = 1 && vw_fact_production[is_nc_raised] = 0), [Total Production Runs], BLANK())
+/// Format: 0.0%
+/// </summary>
+First Pass Yield = 
+DIVIDE(
+    CALCULATE(
+        [Total Production Runs],
+        'vw_fact_production'[is_pass] = 1,
+        'vw_fact_production'[is_nc_raised] = 0
+    ),
+    [Total Production Runs],
+    BLANK()
+)
+
+/// <summary>
+/// 20. Daily Average Production
+/// Average number of motor testing runs executed per active calendar day.
+/// Formula: AVERAGEX(VALUES(vw_dim_date[full_date]), [Total Production Runs])
+/// </summary>
+Daily Average Production = 
+AVERAGEX(
+    VALUES('vw_dim_date'[full_date]),
+    [Total Production Runs]
+)
+
+
