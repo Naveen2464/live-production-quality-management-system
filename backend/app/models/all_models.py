@@ -1,11 +1,16 @@
 import enum
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import (
     Column, Integer, String, Boolean, Float, Text, Date, DateTime,
-    ForeignKey, Enum, JSON
+    ForeignKey, Enum, JSON, Index
 )
 from sqlalchemy.orm import relationship
 from app.db.session import Base
+
+
+def utc_now():
+    """Returns timezone-aware UTC datetime."""
+    return datetime.now(timezone.utc)
 
 
 class ApprovalStatusEnum(str, enum.Enum):
@@ -47,7 +52,7 @@ class Role(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(50), unique=True, nullable=False, index=True)  # Operator, Supervisor, Quality Engineer, Management, Administrator
     description = Column(String(255), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
     
     users = relationship("User", back_populates="role")
 
@@ -65,8 +70,8 @@ class User(Base):
     is_active = Column(Boolean, default=True, nullable=False)
     is_ad_user = Column(Boolean, default=False, nullable=False)
     department = Column(String(100), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
     
     role = relationship("Role", back_populates="users")
 
@@ -81,7 +86,7 @@ class Machine(Base):
     model = Column(String(100), nullable=True)
     line_name = Column(String(100), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
 
 
 # 4. CUSTOMERS TABLE
@@ -95,7 +100,7 @@ class Customer(Base):
     email = Column(String(150), nullable=True)
     phone = Column(String(50), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
 
 
 # 5. FRAMES TABLE
@@ -107,7 +112,7 @@ class Frame(Base):
     frame_name = Column(String(150), nullable=False)
     description = Column(String(255), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
 
 
 # 6. SHIFTS TABLE
@@ -120,12 +125,15 @@ class Shift(Base):
     end_time = Column(String(10), nullable=False)                 # "14:00"
     description = Column(String(255), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
 
 
 # 7. PRODUCTION RECORDS TABLE
 class ProductionRecord(Base):
     __tablename__ = "production_records"
+    __table_args__ = (
+        Index("idx_prod_dup_check", "machine_id", "date", "shift_id", "motor_serial_number"),
+    )
     
     id = Column(Integer, primary_key=True, index=True)
     date = Column(Date, nullable=False, index=True)
@@ -162,8 +170,8 @@ class ProductionRecord(Base):
     rejection_reason = Column(Text, nullable=True)
     notes = Column(Text, nullable=True)
     
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
     
     # Relationships
     machine = relationship("Machine")
@@ -191,8 +199,8 @@ class QualityRecord(Base):
     severity = Column(String(50), default="MEDIUM", nullable=False)
     rework_minutes = Column(Float, default=0.0, nullable=False)
     created_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
     
     # Relationships
     production_record = relationship("ProductionRecord", back_populates="quality_records")
@@ -227,8 +235,8 @@ class NCRecord(Base):
     closed_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     closure_notes = Column(Text, nullable=True)
     
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
     
     # Relationships
     quality_record = relationship("QualityRecord", back_populates="nc_record")
@@ -257,8 +265,8 @@ class ReworkRecord(Base):
     rework_status = Column(String(50), default="PENDING", nullable=False) # PENDING, IN_PROGRESS, COMPLETED, VERIFIED
     notes = Column(Text, nullable=True)
     
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
     
     # Relationships
     nc_record = relationship("NCRecord", back_populates="rework_records")
@@ -282,7 +290,7 @@ class AuditLog(Base):
     new_values = Column(JSON, nullable=True)
     ip_address = Column(String(50), nullable=True)
     user_agent = Column(String(255), nullable=True)
-    timestamp = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    timestamp = Column(DateTime, default=utc_now, nullable=False, index=True)
 
 
 # 12. IMPORT HISTORY TABLE
@@ -299,7 +307,7 @@ class ImportHistory(Base):
     status = Column(String(50), default="COMPLETED", nullable=False) # VALIDATED, COMPLETED, FAILED
     imported_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     imported_by_username = Column(String(100), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
 
     errors = relationship("ImportError", back_populates="import_batch", cascade="all, delete-orphan")
     imported_by = relationship("User")
@@ -316,7 +324,7 @@ class ImportError(Base):
     error_type = Column(String(100), nullable=False) # VALIDATION_ERROR, DUPLICATE, MISSING_RELATION, FORMAT_ERROR
     error_message = Column(Text, nullable=False)
     field_name = Column(String(100), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
 
     import_batch = relationship("ImportHistory", back_populates="errors")
 

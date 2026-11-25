@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, Query, status, Request
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.models.all_models import User
 from app.schemas.production import (
     ProductionRecordCreate,
     ProductionRecordUpdate,
@@ -12,6 +13,8 @@ from app.schemas.production import (
 )
 from app.services.production_service import ProductionService
 from app.core.websocket_manager import ws_manager
+from app.core.security import get_current_user, require_roles
+from app.core.rate_limiter import RateLimitDependency
 
 router = APIRouter()
 
@@ -20,23 +23,24 @@ router = APIRouter()
 async def create_production_record(
     record_in: ProductionRecordCreate,
     request: Request,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Operator", "Supervisor", "Administrator"])),
+    _rate: None = Depends(RateLimitDependency())
 ):
     """
     Submits a new production entry.
-    - Validates all 14 mandatory fields
-    - Prevents duplicates for the same Machine, Date, and Shift
-    - Automatically computes and verifies Total Testing Time and Cycle Time in Hours
-    - Creates immutable audit record
-    - Broadcasts live WebSocket event
+    - Authenticated identity and role derived strictly from verified server-side JWT session.
+    - Validates all mandatory fields and prevents duplicates.
+    - Creates immutable audit record and broadcasts live WebSocket event.
     """
     ip_addr = request.client.host if request.client else "127.0.0.1"
+    user_role = current_user.role.name if current_user.role else "Operator"
     new_record = ProductionService.create_record(
         db=db,
         record_in=record_in,
-        username="operator_suresh",
-        user_id=record_in.operator_id,
-        role="Operator",
+        username=current_user.username,
+        user_id=current_user.id,
+        role=user_role,
         ip_address=ip_addr
     )
     
@@ -65,7 +69,9 @@ def list_production_records(
     start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
     end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
     approval_status: Optional[str] = Query(None, description="Filter by status (PENDING, APPROVED, REJECTED)"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate: None = Depends(RateLimitDependency())
 ):
     """Retrieves paginated list of production records with comprehensive filtering and search."""
     records, total_count, total_pages = ProductionService.get_records(
@@ -90,7 +96,12 @@ def list_production_records(
 
 
 @router.get("/{record_id}", response_model=ProductionRecordResponse, summary="Get single production record")
-def get_production_record(record_id: int, db: Session = Depends(get_db)):
+def get_production_record(
+    record_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate: None = Depends(RateLimitDependency())
+):
     """Fetches full details of a single production record by ID."""
     return ProductionService.get_record_by_id(db, record_id)
 
@@ -100,19 +111,22 @@ async def update_production_record(
     record_id: int,
     update_in: ProductionRecordUpdate,
     request: Request,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Operator", "Supervisor", "Administrator"])),
+    _rate: None = Depends(RateLimitDependency())
 ):
     """
     Updates an existing production record.
     Recalculates times and captures audit differences.
     """
     ip_addr = request.client.host if request.client else "127.0.0.1"
+    user_role = current_user.role.name if current_user.role else "Operator"
     updated = ProductionService.update_record(
         db=db,
         record_id=record_id,
         update_in=update_in,
-        username="supervisor_rajesh",
-        role="Supervisor",
+        username=current_user.username,
+        role=user_role,
         ip_address=ip_addr
     )
 
@@ -131,20 +145,25 @@ async def approve_production_record(
     record_id: int,
     approval_in: ProductionApprovalRequest,
     request: Request,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Supervisor", "Administrator"])),
+    _rate: None = Depends(RateLimitDependency())
 ):
     """
     Supervisor approval workflow.
-    - APPROVE marks status APPROVED
-    - REJECT marks status REJECTED with mandatory rejection_reason
+    - Enforces that only Supervisor or Administrator can approve or reject.
+    - Uses server-derived identity for approved_by_id.
     """
     ip_addr = request.client.host if request.client else "127.0.0.1"
+    user_role = current_user.role.name if current_user.role else "Supervisor"
+    approval_in.supervisor_id = approval_in.supervisor_id if (user_role == "Administrator" and approval_in.supervisor_id) else current_user.id
+    
     approved_rec = ProductionService.approve_or_reject(
         db=db,
         record_id=record_id,
         approval_in=approval_in,
-        username="supervisor_rajesh",
-        role="Supervisor",
+        username=current_user.username,
+        role=user_role,
         ip_address=ip_addr
     )
 

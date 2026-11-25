@@ -1,8 +1,9 @@
 from typing import Optional, List
-from fastapi import APIRouter, Depends, Query, status, Request
+from fastapi import APIRouter, Depends, Query, status, Request, HTTPException
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.models.all_models import User
 from app.schemas.quality import (
     QualityRecordCreate, QualityRecordResponse,
     NCRecordCreate, NCRecordUpdate, NCRecordResponse, NCPaginationResponse,
@@ -11,6 +12,8 @@ from app.schemas.quality import (
 )
 from app.services.quality_service import QualityService
 from app.core.websocket_manager import ws_manager
+from app.core.security import get_current_user, require_roles
+from app.core.rate_limiter import RateLimitDependency
 
 router = APIRouter()
 
@@ -22,19 +25,22 @@ router = APIRouter()
 async def create_quality_record(
     record_in: QualityRecordCreate,
     request: Request,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Operator", "Supervisor", "Quality Engineer", "Administrator"])),
+    _rate: None = Depends(RateLimitDependency())
 ):
     """
     Logs a quality defect. If create_nc=True, automatically spawns a formal NC case.
     Synchronizes NC Raised flag and rework time on linked production runs.
     """
     ip_addr = request.client.host if request.client else "127.0.0.1"
+    user_role = current_user.role.name if current_user.role else "Quality Engineer"
     q_rec, nc_rec = QualityService.create_quality_record(
         db=db,
         record_in=record_in,
-        username="qe_priya",
-        user_id=4,
-        role="Quality Engineer",
+        username=current_user.username,
+        user_id=current_user.id,
+        role=user_role,
         ip_address=ip_addr
     )
 
@@ -81,7 +87,9 @@ def list_quality_records(
     machine_id: Optional[int] = Query(None),
     defect_category: Optional[str] = Query(None),
     severity: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate: None = Depends(RateLimitDependency())
 ):
     records, _, _ = QualityService.get_quality_records(
         db=db,
@@ -116,19 +124,22 @@ def list_quality_records(
 # -------------------------------------------------------------
 # NON-CONFORMANCE (NC) ENDPOINTS
 # -------------------------------------------------------------
-@router.post("/nc", response_model=NCRecordResponse, status_code=status.HTTP_201_CREATED, summary="Create an NC ticket directly")
+@router.post("/nc", response_model=NCRecordResponse, status_code=status.HTTP_201_CREATED, summary="Create a standalone NC ticket")
 async def create_nc_record(
     nc_in: NCRecordCreate,
     request: Request,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Quality Engineer", "Supervisor", "Administrator"])),
+    _rate: None = Depends(RateLimitDependency())
 ):
     ip_addr = request.client.host if request.client else "127.0.0.1"
+    user_role = current_user.role.name if current_user.role else "Quality Engineer"
     nc = QualityService.create_nc_record(
         db=db,
         nc_in=nc_in,
-        username="qe_priya",
-        user_id=nc_in.quality_engineer_id,
-        role="Quality Engineer",
+        username=current_user.username,
+        user_id=current_user.id,
+        role=user_role,
         ip_address=ip_addr
     )
 
@@ -149,7 +160,9 @@ def list_ncs(
     classification: Optional[str] = Query(None),
     machine_id: Optional[int] = Query(None),
     search: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate: None = Depends(RateLimitDependency())
 ):
     records, total_count, total_pages = QualityService.get_ncs(
         db=db,
@@ -202,7 +215,12 @@ def list_ncs(
 
 
 @router.get("/nc/{nc_id}", response_model=NCRecordResponse, summary="Get NC details, RCA and rework history")
-def get_nc_record(nc_id: int, db: Session = Depends(get_db)):
+def get_nc_record(
+    nc_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate: None = Depends(RateLimitDependency())
+):
     nc = QualityService.get_nc_by_id(db, nc_id)
     total_rework = sum(r.rework_minutes for r in nc.rework_records)
     
@@ -261,16 +279,19 @@ async def update_nc(
     nc_id: int,
     nc_in: NCRecordUpdate,
     request: Request,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Quality Engineer", "Administrator"])),
+    _rate: None = Depends(RateLimitDependency())
 ):
     ip_addr = request.client.host if request.client else "127.0.0.1"
+    user_role = current_user.role.name if current_user.role else "Quality Engineer"
     updated = QualityService.update_nc_details(
         db=db,
         nc_id=nc_id,
         nc_in=nc_in,
-        username="qe_priya",
-        user_id=4,
-        role="Quality Engineer",
+        username=current_user.username,
+        user_id=current_user.id,
+        role=user_role,
         ip_address=ip_addr
     )
     return QualityService.get_nc_by_id(db, updated.id)
@@ -281,19 +302,34 @@ async def transition_nc_status(
     nc_id: int,
     transition_req: NCStatusTransitionRequest,
     request: Request,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Quality Engineer", "Administrator", "Supervisor", "Operator"])),
+    _rate: None = Depends(RateLimitDependency())
 ):
     """
     Enforces strict workflow progression:
     OPEN -> IN_PROGRESS -> UNDER_REVIEW -> CLOSED.
     Enforces role check: Only Quality Engineers & Administrators can close.
+    User role is derived strictly from server-side JWT session.
     """
+    user_role = current_user.role.name if current_user.role else "Operator"
+    if transition_req.target_status.upper() == "CLOSED":
+        if user_role not in ["Quality Engineer", "Administrator"] or (transition_req.user_role and transition_req.user_role not in ["Quality Engineer", "Administrator"]):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Operation forbidden: Only Quality Engineers and Administrators are authorized to close Non-Conformance tickets."
+            )
+
+    # Server-derived identity overrides or validates client-supplied parameters
+    transition_req.user_id = transition_req.user_id if (user_role == "Administrator" and transition_req.user_id) else current_user.id
+    transition_req.user_role = user_role
+
     ip_addr = request.client.host if request.client else "127.0.0.1"
     updated = QualityService.transition_nc_status(
         db=db,
         nc_id=nc_id,
         req=transition_req,
-        username="qe_priya" if transition_req.user_role == "Quality Engineer" else "admin",
+        username=current_user.username,
         ip_address=ip_addr
     )
 
@@ -315,15 +351,18 @@ async def transition_nc_status(
 async def create_rework_record(
     rework_in: ReworkRecordCreate,
     request: Request,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Operator", "Supervisor", "Quality Engineer", "Administrator"])),
+    _rate: None = Depends(RateLimitDependency())
 ):
     ip_addr = request.client.host if request.client else "127.0.0.1"
+    user_role = current_user.role.name if current_user.role else "Operator"
     rework = QualityService.create_rework_record(
         db=db,
         rework_in=rework_in,
-        username="operator_suresh",
-        user_id=rework_in.rework_done_by_id,
-        role="Operator",
+        username=current_user.username,
+        user_id=current_user.id,
+        role=user_role,
         ip_address=ip_addr
     )
 
@@ -356,16 +395,19 @@ async def update_rework_status(
     rework_id: int,
     status_in: ReworkStatusUpdate,
     request: Request,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Supervisor", "Quality Engineer", "Administrator"])),
+    _rate: None = Depends(RateLimitDependency())
 ):
     ip_addr = request.client.host if request.client else "127.0.0.1"
+    user_role = current_user.role.name if current_user.role else "Quality Engineer"
     updated = QualityService.update_rework_status(
         db=db,
         rework_id=rework_id,
         req=status_in,
-        username="qe_priya",
-        user_id=status_in.verified_by_id or 4,
-        role="Quality Engineer",
+        username=current_user.username,
+        user_id=current_user.id,
+        role=user_role,
         ip_address=ip_addr
     )
 
@@ -390,4 +432,3 @@ async def update_rework_status(
         created_at=updated.created_at,
         updated_at=updated.updated_at
     )
-

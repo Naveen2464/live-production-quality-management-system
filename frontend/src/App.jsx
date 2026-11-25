@@ -6,7 +6,7 @@ import NCManagementView from './components/NCManagementView';
 import QualityDefectForm from './components/QualityDefectForm';
 import ExcelMigrationView from './components/ExcelMigrationView';
 import DashboardHub from './components/dashboard/DashboardHub';
-import { getMasterDropdowns } from './services/api';
+import { getMasterDropdowns, getAuthToken, login } from './services/api';
 import { PlusCircle, ListFilter, AlertOctagon, ShieldAlert, FileSpreadsheet, BarChart3, Database } from 'lucide-react';
 import './App.css';
 
@@ -19,15 +19,30 @@ export default function App() {
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [wsConnected, setWsConnected] = useState(false);
 
-  // Map roles to user IDs
+  // Map roles to user profiles
   const roleUserMap = {
-    'Operator': 3,
-    'Supervisor': 2,
-    'Quality Engineer': 4,
-    'Management': 5,
-    'Administrator': 1
+    'Operator': { id: 3, username: 'operator_suresh' },
+    'Supervisor': { id: 2, username: 'supervisor_rajesh' },
+    'Quality Engineer': { id: 4, username: 'qe_priya' },
+    'Management': { id: 5, username: 'mgmt_user' },
+    'Administrator': { id: 1, username: 'admin' }
   };
-  const currentUserId = roleUserMap[currentRole] || 4;
+  const currentUserId = roleUserMap[currentRole]?.id || 4;
+
+  // Authenticate user session for the selected role
+  useEffect(() => {
+    async function syncAuth() {
+      const userProfile = roleUserMap[currentRole];
+      if (userProfile) {
+        try {
+          await login(userProfile.username, 'Admin@123');
+        } catch (e) {
+          // If already authenticated or offline dev fallback
+        }
+      }
+    }
+    syncAuth();
+  }, [currentRole]);
 
   // Load master dropdowns on mount
   useEffect(() => {
@@ -51,7 +66,8 @@ export default function App() {
 
     function connectWs() {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws/dashboard`;
+      const token = getAuthToken();
+      const wsUrl = `${protocol}//${window.location.host}/ws/dashboard${token ? `?token=${encodeURIComponent(token)}` : ''}`;
       
       try {
         ws = new WebSocket(wsUrl);

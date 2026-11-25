@@ -1,4 +1,5 @@
 import logging
+from typing import Optional
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -79,9 +80,21 @@ def db_health_check(db: Session = Depends(get_db)):
         }
 
 
-# WebSocket endpoint for dashboard live push
+# WebSocket endpoint for dashboard live push (Authenticated)
 @app.websocket("/ws/dashboard")
-async def websocket_dashboard(websocket: WebSocket):
+async def websocket_dashboard(websocket: WebSocket, token: Optional[str] = None):
+    # Retrieve token from query params or Sec-WebSocket-Protocol
+    ws_token = token or websocket.query_params.get("token") or websocket.headers.get("sec-websocket-protocol")
+    user_payload = None
+    if ws_token:
+        from app.core.security import decode_access_token
+        user_payload = decode_access_token(ws_token)
+
+    if not user_payload:
+        logger.warning("Rejected unauthenticated WebSocket connection attempt on /ws/dashboard")
+        await websocket.close(code=1008)  # 1008: Policy Violation
+        return
+
     await ws_manager.connect(websocket)
     try:
         while True:
@@ -92,6 +105,6 @@ async def websocket_dashboard(websocket: WebSocket):
     except WebSocketDisconnect:
         ws_manager.disconnect(websocket)
     except Exception as e:
-        logger.warning(f"WebSocket connection error: {e}")
+        logger.warning(f"WebSocket connection closed: {e}")
         ws_manager.disconnect(websocket)
 

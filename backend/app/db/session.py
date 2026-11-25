@@ -19,7 +19,13 @@ try:
         logger.info("Connected successfully to PostgreSQL database.")
     engine = pg_engine
 except Exception as e:
-    if settings.USE_SQLITE_FALLBACK:
+    if settings.ENVIRONMENT.lower() == "production":
+        logger.critical(f"FATAL: PostgreSQL connection failed in production mode ({e}). Refusing SQLite fallback.")
+        raise RuntimeError(
+            f"CRITICAL: Failed to connect to PostgreSQL in production ({e}). "
+            "Automatic SQLite fallback is disabled in production to prevent data divergence."
+        ) from e
+    elif settings.USE_SQLITE_FALLBACK:
         logger.warning(f"PostgreSQL connection failed ({e}). Falling back to SQLite: {settings.SQLITE_DB_PATH}")
         engine = create_engine(
             settings.SQLITE_DB_PATH,

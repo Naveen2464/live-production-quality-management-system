@@ -1,3 +1,4 @@
+import os
 from typing import Optional, List
 from fastapi import APIRouter, Depends, UploadFile, File, Form, Query, HTTPException, status, Request
 from fastapi.responses import StreamingResponse
@@ -6,52 +7,98 @@ import pandas as pd
 import io
 
 from app.db.session import get_db
+from app.models.all_models import User
 from app.schemas.migration import (
     ImportValidateResponse, ImportConfirmRequest, ImportConfirmResponse,
     ImportHistoryResponse, ImportErrorItem
 )
 from app.services.migration_service import MigrationService
 from app.core.websocket_manager import ws_manager
+from app.core.security import get_current_user, require_roles
+from app.core.rate_limiter import RateLimitDependency
+from app.core.config import settings
 
 router = APIRouter()
 
 MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB Limit
 ALLOWED_EXTENSIONS = (".xlsx", ".xls")
+PROHIBITED_MACRO_EXTENSIONS = (".xlsm", ".xltm", ".xla", ".xlam")
+CHUNK_SIZE = 1024 * 1024  # 1 MB
 
 
 @router.post("/upload", response_model=ImportValidateResponse, summary="Upload and validate Excel spreadsheet")
 async def upload_and_validate_excel(
     file: UploadFile = File(..., description="Excel workbook (Production.xlsx or Quality_NC_s_tracking.xlsx)"),
     file_type: str = Form("PRODUCTION", description="Workbook type: PRODUCTION or QUALITY"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Supervisor", "Administrator", "Quality Engineer"])),
+    _rate: None = Depends(RateLimitDependency(max_requests=settings.UPLOAD_RATE_LIMIT_PER_MINUTE))
 ):
     """
     Validates an Excel workbook using Pandas.
-    - Inspects headers, parses dates, validates machines and numbers.
-    - Detects duplicates within spreadsheet and against database.
-    - Returns preview of valid records and list of rejected rows with explanations.
-    - Zero data loss: invalid records are reported with row number and reason.
+    - Security: Streamed bounded reading prevents memory exhaustion attacks.
+    - Security: Path traversal protection, macro prohibition, and magic byte validation.
+    - Enforces RBAC: Only Supervisors, Administrators, and Quality Engineers may upload.
     """
-    # 1. Security & Extension check
-    if not file.filename.lower().endswith(ALLOWED_EXTENSIONS):
+    # 1. Path traversal and extension sanitization
+    safe_filename = os.path.basename(file.filename or "")
+    if not safe_filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported file format '{file.filename}'. Only .xlsx and .xls files are permitted."
+            detail="Invalid file: filename cannot be empty."
         )
 
-    # 2. Read contents safely
-    contents = await file.read()
-    if len(contents) > MAX_FILE_SIZE:
+    lower_name = safe_filename.lower()
+    if lower_name.endswith(PROHIBITED_MACRO_EXTENSIONS):
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="File size exceeds maximum permitted limit (20 MB)."
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Macro-enabled spreadsheet files (.xlsm) are prohibited for enterprise security."
         )
 
-    # 3. Validate with Pandas engine
+    if not lower_name.endswith(ALLOWED_EXTENSIONS):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported file format '{safe_filename}'. Only .xlsx and .xls files are permitted."
+        )
+
+    # 2. Bounded chunked streaming read (enforce 20 MB ceiling without buffering oversized files)
+    chunks = []
+    total_bytes = 0
+    while True:
+        chunk = await file.read(CHUNK_SIZE)
+        if not chunk:
+            break
+        total_bytes += len(chunk)
+        if total_bytes > MAX_FILE_SIZE:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"File size exceeds maximum permitted limit ({MAX_FILE_SIZE // (1024 * 1024)} MB)."
+            )
+        chunks.append(chunk)
+
+    if total_bytes == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file is empty (0 bytes)."
+        )
+
+    contents = b"".join(chunks)
+
+    # 3. File magic byte header verification
+    # .xlsx is a ZIP archive (PK\x03\x04), .xls is OLE2 compound document (\xd0\xcf\x11\xe0)
+    is_zip = contents.startswith(b"PK\x03\x04")
+    is_ole = contents.startswith(b"\xd0\xcf\x11\xe0")
+    if not (is_zip or is_ole):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid file format: uploaded file does not match a valid Excel spreadsheet signature."
+        )
+
+    # 4. Validate with Pandas engine
     validation_res = MigrationService.validate_excel_file(
         db=db,
         file_bytes=contents,
-        file_name=file.filename,
+        file_name=safe_filename,
         file_type=file_type.upper()
     )
 
@@ -62,19 +109,22 @@ async def upload_and_validate_excel(
 async def confirm_import_batch(
     confirm_in: ImportConfirmRequest,
     request: Request,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Supervisor", "Administrator"])),
+    _rate: None = Depends(RateLimitDependency())
 ):
     """
     Executes database insertion of a validated batch in an atomic transaction.
-    Logs import summary and saves rejected records to import_errors table.
+    Identity and role derived strictly from server-side JWT session.
     """
     ip_addr = request.client.host if request.client else "127.0.0.1"
+    user_role = current_user.role.name if current_user.role else "Supervisor"
     res = MigrationService.confirm_import(
         db=db,
         batch_id=confirm_in.batch_id,
-        user_id=confirm_in.user_id,
-        username=confirm_in.username,
-        role=confirm_in.role,
+        user_id=current_user.id,
+        username=current_user.username,
+        role=user_role,
         ip_address=ip_addr
     )
 
@@ -93,13 +143,20 @@ async def confirm_import_batch(
 @router.get("/history", response_model=List[ImportHistoryResponse], summary="Get history of past spreadsheet migrations")
 def list_import_history(
     limit: int = Query(50, ge=1, le=200),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate: None = Depends(RateLimitDependency())
 ):
     return MigrationService.get_import_history(db=db, limit=limit)
 
 
 @router.get("/{history_id}/errors", response_model=List[ImportErrorItem], summary="Get rejected rows and reasons for an import batch")
-def get_import_errors(history_id: int, db: Session = Depends(get_db)):
+def get_import_errors(
+    history_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate: None = Depends(RateLimitDependency())
+):
     errs = MigrationService.get_import_errors(db=db, history_id=history_id)
     return [
         ImportErrorItem(
@@ -113,7 +170,12 @@ def get_import_errors(history_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/{history_id}/errors/download", summary="Download rejected rows report as CSV")
-def download_import_errors_csv(history_id: int, db: Session = Depends(get_db)):
+def download_import_errors_csv(
+    history_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate: None = Depends(RateLimitDependency())
+):
     errs = MigrationService.get_import_errors(db=db, history_id=history_id)
     if not errs:
         raise HTTPException(status_code=404, detail="No error records found for this batch.")
@@ -149,7 +211,9 @@ def export_production_excel(
     end_date: Optional[str] = Query(None),
     machine_id: Optional[int] = Query(None),
     status_val: Optional[str] = Query(None, alias="status"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Supervisor", "Quality Engineer", "Administrator"])),
+    _rate: None = Depends(RateLimitDependency(max_requests=settings.UPLOAD_RATE_LIMIT_PER_MINUTE))
 ):
     excel_stream = MigrationService.export_production_to_excel(
         db=db,
@@ -169,7 +233,9 @@ def export_production_excel(
 def export_quality_excel(
     status_val: Optional[str] = Query(None, alias="status"),
     classification: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["Supervisor", "Quality Engineer", "Administrator"])),
+    _rate: None = Depends(RateLimitDependency(max_requests=settings.UPLOAD_RATE_LIMIT_PER_MINUTE))
 ):
     excel_stream = MigrationService.export_quality_to_excel(
         db=db,
@@ -181,4 +247,3 @@ def export_quality_excel(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename=Quality_NC_Records_Export.xlsx"}
     )
-

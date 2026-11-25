@@ -28,6 +28,17 @@ BATCH_CACHE: Dict[str, Dict[str, Any]] = {}
 class MigrationService:
 
     @staticmethod
+    def _sanitize_text(val: Any) -> str:
+        """Sanitizes text strings to prevent formula injection (CWE-1236) and disarm executable tokens."""
+        if val is None or pd.isna(val):
+            return ""
+        s = str(val).strip()
+        # Disarm potential spreadsheet formula injection if cell begins with =, +, -, @
+        if s and s[0] in ("=", "+", "-", "@") and not s.lstrip("-+").replace(".", "", 1).isdigit():
+            return "'" + s
+        return s
+
+    @staticmethod
     def _normalize_date(val: Any) -> Optional[date]:
         """Safely parses various date formats from Excel (timestamps, ISO strings, etc.).
         Also detects and flags impossible years (e.g. 20206) or 1900 epoch errors.

@@ -104,8 +104,8 @@ class NCRecordUpdate(BaseModel):
 
 class NCStatusTransitionRequest(BaseModel):
     target_status: str = Field(..., description="OPEN, IN_PROGRESS, UNDER_REVIEW, CLOSED")
-    user_id: int = Field(..., description="User ID performing transition")
-    user_role: str = Field(..., description="Role of user performing transition")
+    user_id: Optional[int] = Field(None, description="User ID performing transition (derived from token)")
+    user_role: Optional[str] = Field(None, description="Role of user performing transition (derived from token)")
     closure_notes: Optional[str] = Field(None, description="Mandatory when target_status is CLOSED")
     root_cause: Optional[str] = Field(None, description="Optional RCA update during transition")
     corrective_action: Optional[str] = Field(None, description="Optional CAPA update during transition")
@@ -115,8 +115,6 @@ class NCStatusTransitionRequest(BaseModel):
         if self.target_status.upper() == "CLOSED":
             if not self.closure_notes or len(self.closure_notes.strip()) < 5:
                 raise ValueError("Verification and closure notes (at least 5 characters) are mandatory to close an NC.")
-            if self.user_role not in ["Quality Engineer", "Administrator"]:
-                raise ValueError("Permission Denied: Only Quality Engineers and Administrators are authorized to close Non-Conformance cases.")
         return self
 
 

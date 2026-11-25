@@ -1,15 +1,65 @@
 const API_BASE = '/api/v1';
 
 // -------------------------------------------------------------
+// AUTHENTICATION & TOKEN MANAGEMENT
+// -------------------------------------------------------------
+export function getAuthToken() {
+  return localStorage.getItem('nidec_auth_token') || sessionStorage.getItem('nidec_auth_token') || '';
+}
+
+export function setAuthToken(token, persist = true) {
+  if (persist) {
+    localStorage.setItem('nidec_auth_token', token);
+  } else {
+    sessionStorage.setItem('nidec_auth_token', token);
+  }
+}
+
+export function clearAuthToken() {
+  localStorage.removeItem('nidec_auth_token');
+  sessionStorage.removeItem('nidec_auth_token');
+}
+
+export async function login(username, password) {
+  const res = await fetch(`${API_BASE}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Authentication failed');
+  }
+  const data = await res.json();
+  if (data.access_token) {
+    setAuthToken(data.access_token);
+  }
+  return data;
+}
+
+export async function getCurrentUserProfile() {
+  return authFetch(`${API_BASE}/auth/me`);
+}
+
+async function authFetch(url, options = {}) {
+  const token = getAuthToken();
+  const headers = { ...options.headers };
+  if (token && !headers['Authorization']) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  const res = await fetch(url, { ...options, headers });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Request failed with status ${res.status}`);
+  }
+  return res.json();
+}
+
+// -------------------------------------------------------------
 // MASTER DATA
 // -------------------------------------------------------------
 export async function getMasterDropdowns() {
-  const res = await fetch(`${API_BASE}/master/dropdowns`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to fetch master dropdowns');
-  }
-  return res.json();
+  return authFetch(`${API_BASE}/master/dropdowns`);
 }
 
 // -------------------------------------------------------------
@@ -22,51 +72,31 @@ export async function getProductionRecords(params = {}) {
       query.append(k, params[k]);
     }
   });
-  const res = await fetch(`${API_BASE}/production/?${query.toString()}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to fetch production records');
-  }
-  return res.json();
+  return authFetch(`${API_BASE}/production/?${query.toString()}`);
 }
 
 export async function getProductionRecordById(id) {
-  const res = await fetch(`${API_BASE}/production/${id}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to fetch production record #${id}`);
-  }
-  return res.json();
+  return authFetch(`${API_BASE}/production/${id}`);
 }
 
 export async function createProductionRecord(payload) {
-  const res = await fetch(`${API_BASE}/production/`, {
+  return authFetch(`${API_BASE}/production/`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to create production record');
-  }
-  return res.json();
 }
 
 export async function updateProductionRecord(id, payload) {
-  const res = await fetch(`${API_BASE}/production/${id}`, {
+  return authFetch(`${API_BASE}/production/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to update production record #${id}`);
-  }
-  return res.json();
 }
 
 export async function approveProductionRecord(id, action, supervisorId, rejectionReason = null) {
-  const res = await fetch(`${API_BASE}/production/${id}/approve`, {
+  return authFetch(`${API_BASE}/production/${id}/approve`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -75,27 +105,17 @@ export async function approveProductionRecord(id, action, supervisorId, rejectio
       rejection_reason: rejectionReason
     })
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to ${action.toLowerCase()} production record #${id}`);
-  }
-  return res.json();
 }
 
 // -------------------------------------------------------------
 // QUALITY RECORDS APIS
 // -------------------------------------------------------------
 export async function createQualityRecord(payload) {
-  const res = await fetch(`${API_BASE}/quality/`, {
+  return authFetch(`${API_BASE}/quality/`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to log quality defect');
-  }
-  return res.json();
 }
 
 export async function getQualityRecords(params = {}) {
@@ -105,28 +125,18 @@ export async function getQualityRecords(params = {}) {
       query.append(k, params[k]);
     }
   });
-  const res = await fetch(`${API_BASE}/quality/?${query.toString()}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to fetch quality records');
-  }
-  return res.json();
+  return authFetch(`${API_BASE}/quality/?${query.toString()}`);
 }
 
 // -------------------------------------------------------------
 // NON-CONFORMANCE (NC) APIS
 // -------------------------------------------------------------
 export async function createNCRecord(payload) {
-  const res = await fetch(`${API_BASE}/quality/nc`, {
+  return authFetch(`${API_BASE}/quality/nc`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to create NC ticket');
-  }
-  return res.json();
 }
 
 export async function getNCRecords(params = {}) {
@@ -136,38 +146,23 @@ export async function getNCRecords(params = {}) {
       query.append(k, params[k]);
     }
   });
-  const res = await fetch(`${API_BASE}/quality/nc?${query.toString()}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to fetch NC records');
-  }
-  return res.json();
+  return authFetch(`${API_BASE}/quality/nc?${query.toString()}`);
 }
 
 export async function getNCRecordById(id) {
-  const res = await fetch(`${API_BASE}/quality/nc/${id}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to fetch NC #${id}`);
-  }
-  return res.json();
+  return authFetch(`${API_BASE}/quality/nc/${id}`);
 }
 
 export async function updateNCRecord(id, payload) {
-  const res = await fetch(`${API_BASE}/quality/nc/${id}`, {
+  return authFetch(`${API_BASE}/quality/nc/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to update NC #${id}`);
-  }
-  return res.json();
 }
 
 export async function transitionNCStatus(id, targetStatus, userId, userRole, closureNotes = null, rootCause = null, correctiveAction = null) {
-  const res = await fetch(`${API_BASE}/quality/nc/${id}/status`, {
+  return authFetch(`${API_BASE}/quality/nc/${id}/status`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -179,31 +174,21 @@ export async function transitionNCStatus(id, targetStatus, userId, userRole, clo
       corrective_action: correctiveAction
     })
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to transition NC to ${targetStatus}`);
-  }
-  return res.json();
 }
 
 // -------------------------------------------------------------
 // REWORK APIS
 // -------------------------------------------------------------
 export async function createReworkRecord(payload) {
-  const res = await fetch(`${API_BASE}/quality/rework`, {
+  return authFetch(`${API_BASE}/quality/rework`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to create rework record');
-  }
-  return res.json();
 }
 
 export async function updateReworkStatus(reworkId, status, verifiedById = null, notes = null) {
-  const res = await fetch(`${API_BASE}/quality/rework/${reworkId}/status`, {
+  return authFetch(`${API_BASE}/quality/rework/${reworkId}/status`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -212,11 +197,6 @@ export async function updateReworkStatus(reworkId, status, verifiedById = null, 
       notes: notes
     })
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to update rework #${reworkId}`);
-  }
-  return res.json();
 }
 
 // -------------------------------------------------------------
@@ -227,8 +207,15 @@ export async function validateExcelUpload(file, fileType = 'PRODUCTION') {
   formData.append('file', file);
   formData.append('file_type', fileType);
 
+  const token = getAuthToken();
+  const headers = {};
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
   const res = await fetch(`${API_BASE}/import/upload`, {
     method: 'POST',
+    headers,
     body: formData
   });
   if (!res.ok) {
@@ -239,7 +226,7 @@ export async function validateExcelUpload(file, fileType = 'PRODUCTION') {
 }
 
 export async function confirmImport(batchId, userId = 1, username = 'admin', role = 'Administrator') {
-  const res = await fetch(`${API_BASE}/import/confirm`, {
+  return authFetch(`${API_BASE}/import/confirm`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -249,29 +236,14 @@ export async function confirmImport(batchId, userId = 1, username = 'admin', rol
       role: role
     })
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to confirm data import');
-  }
-  return res.json();
 }
 
 export async function getImportHistory() {
-  const res = await fetch(`${API_BASE}/import/history`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to fetch import history');
-  }
-  return res.json();
+  return authFetch(`${API_BASE}/import/history`);
 }
 
 export async function getImportErrors(historyId) {
-  const res = await fetch(`${API_BASE}/import/${historyId}/errors`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to fetch errors for batch #${historyId}`);
-  }
-  return res.json();
+  return authFetch(`${API_BASE}/import/${historyId}/errors`);
 }
 
 export function getImportErrorsDownloadUrl(historyId) {
@@ -290,12 +262,7 @@ export function getQualityExportUrl() {
 // OPERATIONAL DASHBOARDS & ANALYTICS (RECHARTS)
 // -------------------------------------------------------------
 export async function getDashboardSummary() {
-  const res = await fetch(`${API_BASE}/dashboard/summary`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to fetch executive dashboard summary');
-  }
-  return res.json();
+  return authFetch(`${API_BASE}/dashboard/summary`);
 }
 
 export async function getProductionAnalytics(params = {}) {
@@ -305,12 +272,7 @@ export async function getProductionAnalytics(params = {}) {
       query.append(k, params[k]);
     }
   });
-  const res = await fetch(`${API_BASE}/dashboard/production?${query.toString()}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to fetch production analytics');
-  }
-  return res.json();
+  return authFetch(`${API_BASE}/dashboard/production?${query.toString()}`);
 }
 
 export async function getQualityAnalytics(params = {}) {
@@ -320,21 +282,9 @@ export async function getQualityAnalytics(params = {}) {
       query.append(k, params[k]);
     }
   });
-  const res = await fetch(`${API_BASE}/dashboard/quality?${query.toString()}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to fetch quality analytics');
-  }
-  return res.json();
+  return authFetch(`${API_BASE}/dashboard/quality?${query.toString()}`);
 }
 
 export async function getMachinePerformanceAnalytics() {
-  const res = await fetch(`${API_BASE}/dashboard/machines`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to fetch machine performance analytics');
-  }
-  return res.json();
+  return authFetch(`${API_BASE}/dashboard/machines`);
 }
-
-
