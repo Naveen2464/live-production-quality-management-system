@@ -12,7 +12,9 @@ try:
         settings.sync_database_url,
         pool_pre_ping=True,
         pool_size=10,
-        max_overflow=20
+        max_overflow=20,
+        pool_recycle=1800,
+        pool_timeout=30
     )
     # Quick probe
     with pg_engine.connect() as conn:
