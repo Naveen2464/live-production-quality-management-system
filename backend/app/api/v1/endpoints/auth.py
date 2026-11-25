@@ -7,6 +7,7 @@ from app.models.all_models import User
 from app.schemas.auth import LoginRequest, TokenResponse, AuthUserResponse
 from app.core.security import verify_password, create_access_token, get_current_user
 from app.core.config import settings
+from app.services.audit_service import log_audit
 
 router = APIRouter()
 
@@ -46,6 +47,21 @@ def login(login_req: LoginRequest, db: Session = Depends(get_db)):
         user_id=user.id,
         expires_delta=token_expires
     )
+
+    # Immutable Audit Log for authentication event
+    try:
+        log_audit(
+            db=db,
+            action="LOGIN",
+            module="AUTH",
+            record_id=str(user.id),
+            username=user.username,
+            user_id=user.id,
+            role=user_role,
+            new_values={"status": "SUCCESS"}
+        )
+    except Exception:
+        pass  # Safeguard: Never block valid login if non-critical audit log write fails
 
     return TokenResponse(
         access_token=token,
