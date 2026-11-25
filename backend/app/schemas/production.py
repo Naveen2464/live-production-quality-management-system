@@ -12,6 +12,10 @@ class ProductionRecordBase(BaseModel):
     supervisor_id: int = Field(..., description="ID of the supervising engineer")
     customer_id: int = Field(..., description="ID of the client/customer")
     
+    # Work Order and Motor Identification
+    wo_number: Optional[str] = Field(None, description="Manufacturing Work Order Number")
+    motor_serial_number: Optional[str] = Field(None, description="Serial number of the motor tested")
+    
     # Timing inputs in minutes
     static_time: float = Field(..., ge=0, description="Static testing time in minutes")
     mounting_time: float = Field(..., ge=0, description="Mounting time in minutes")
@@ -27,6 +31,11 @@ class ProductionRecordBase(BaseModel):
     rework_time: float = Field(0.0, ge=0, description="Rework time in minutes")
     notes: Optional[str] = Field(None, description="Optional operator notes")
 
+    # Unified TEST BED Quality / NC fields (when nc_raised=True)
+    nc_description: Optional[str] = Field(None, description="Defect description when NC is raised")
+    rework_hours: Optional[float] = Field(None, ge=0, description="Rework hours from TEST BED template (auto-converted to minutes)")
+    defect_category: Optional[str] = Field(None, description="Optional defect category (Electrical, Mechanical, Frame Defect, Assembly)")
+
     @model_validator(mode="after")
     def compute_and_validate_times(self) -> "ProductionRecordBase":
         calc_total = round(self.static_time + self.mounting_time + self.rotational_time + self.dismantling_time, 2)
@@ -35,6 +44,11 @@ class ProductionRecordBase(BaseModel):
         # Always enforce backend calculations
         self.total_testing_time = calc_total
         self.cycle_time_hours = calc_hours
+
+        # If rework_hours provided via TEST BED, convert to minutes (1 hr = 60 mins)
+        if self.rework_hours is not None and self.rework_hours > 0:
+            self.rework_time = round(self.rework_hours * 60.0, 2)
+
         return self
 
 
@@ -44,6 +58,8 @@ class ProductionRecordCreate(ProductionRecordBase):
 
 class ProductionRecordUpdate(BaseModel):
     date: Optional[dt.date] = None
+    wo_number: Optional[str] = None
+    motor_serial_number: Optional[str] = None
     machine_id: Optional[int] = None
     frame_id: Optional[int] = None
     shift_id: Optional[int] = None
@@ -111,6 +127,8 @@ class UserBrief(BaseModel):
 class ProductionRecordResponse(ProductionRecordBase):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    wo_number: Optional[str] = None
+    motor_serial_number: Optional[str] = None
     approval_status: str
     approved_by_id: Optional[int] = None
     approved_at: Optional[dt.datetime] = None

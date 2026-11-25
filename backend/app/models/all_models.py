@@ -136,6 +136,10 @@ class ProductionRecord(Base):
     supervisor_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False, index=True)
     
+    # Work Order and Motor Identification
+    wo_number = Column(String(100), nullable=True, index=True)
+    motor_serial_number = Column(String(100), nullable=True, index=True)
+    
     # Timing fields in minutes
     static_time = Column(Float, default=0.0, nullable=False)
     mounting_time = Column(Float, default=0.0, nullable=False)

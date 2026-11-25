@@ -177,8 +177,9 @@ export default function ProductionTable({ dropdowns, refreshTrigger, currentRole
             <tr>
               <th>ID</th>
               <th>Date</th>
-              <th>Machine</th>
-              <th>Frame</th>
+              <th>WO Number</th>
+              <th>Motor Serial</th>
+              <th>Bench / Frame</th>
               <th>Shift</th>
               <th>Customer</th>
               <th>Total (min)</th>
@@ -207,11 +208,16 @@ export default function ProductionTable({ dropdowns, refreshTrigger, currentRole
                 <tr key={r.id} className={r.approval_status === 'REJECTED' ? 'row-rejected' : ''}>
                   <td className="font-mono font-semibold">#{r.id}</td>
                   <td>{r.date}</td>
+                  <td className="font-mono font-semibold" style={{ color: '#1E3A8A' }}>
+                    {r.wo_number || <span className="text-muted">—</span>}
+                  </td>
+                  <td className="font-mono">
+                    {r.motor_serial_number || <span className="text-muted">—</span>}
+                  </td>
                   <td>
                     <div className="font-semibold">{r.machine?.machine_code || `M-${r.machine_id}`}</div>
-                    <small className="text-muted">{r.machine?.name}</small>
+                    <small className="text-muted">{r.frame?.frame_code || r.frame_id}</small>
                   </td>
-                  <td>{r.frame?.frame_code || r.frame_id}</td>
                   <td>
                     <span className="shift-tag">{r.shift?.shift_name || `Shift ${r.shift_id}`}</span>
                   </td>

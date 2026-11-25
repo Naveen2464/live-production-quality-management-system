@@ -189,6 +189,8 @@ def apply_views():
                 CREATE VIEW vw_fact_production AS
                 SELECT
                     pr.id AS production_run_key,
+                    pr.wo_number,
+                    pr.motor_serial_number,
                     CAST(strftime('%Y%m%d', pr.date) AS INTEGER) AS date_key,
                     pr.date AS production_date,
                     pr.machine_id AS machine_key,

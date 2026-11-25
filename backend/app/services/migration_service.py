@@ -29,24 +29,41 @@ class MigrationService:
 
     @staticmethod
     def _normalize_date(val: Any) -> Optional[date]:
-        """Safely parses various date formats from Excel (timestamps, ISO strings, etc.)."""
+        """Safely parses various date formats from Excel (timestamps, ISO strings, etc.).
+        Also detects and flags impossible years (e.g. 20206) or 1900 epoch errors.
+        """
         if pd.isna(val) or val is None or str(val).strip() == "":
             return None
         if isinstance(val, (datetime, pd.Timestamp)):
-            return val.date()
+            d = val.date()
+            if d.year < 2020 or d.year > 2035:
+                return None  # Flag anomalous/epoch dates as invalid
+            return d
         if isinstance(val, date):
+            if val.year < 2020 or val.year > 2035:
+                return None
             return val
         str_val = str(val).strip()
+        
+        # Explicitly flag typo year 20206 or corrupt year strings
+        if "20206" in str_val or len(str_val.split("-")[-1]) > 4:
+            return None
+
         for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y", "%Y/%m/%d"):
             try:
-                return datetime.strptime(str_val, fmt).date()
+                d = datetime.strptime(str_val, fmt).date()
+                if d.year < 2020 or d.year > 2035:
+                    return None
+                return d
             except ValueError:
                 continue
         # Fallback pandas parse
         try:
             parsed = pd.to_datetime(str_val, errors="coerce")
             if not pd.isna(parsed):
-                return parsed.date()
+                d = parsed.date()
+                if 2020 <= d.year <= 2035:
+                    return d
         except Exception:
             pass
         return None

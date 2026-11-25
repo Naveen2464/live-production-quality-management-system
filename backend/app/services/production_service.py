@@ -73,6 +73,8 @@ class ProductionService:
         # 3. Create ORM instance
         record = ProductionRecord(
             date=record_in.date,
+            wo_number=record_in.wo_number,
+            motor_serial_number=record_in.motor_serial_number,
             machine_id=record_in.machine_id,
             frame_id=record_in.frame_id,
             shift_id=record_in.shift_id,
@@ -93,10 +95,64 @@ class ProductionService:
         )
 
         db.add(record)
+        db.flush()  # Flush to obtain record.id within transaction
+
+        # 4. Atomic Quality & NC Record Creation when nc_raised = True
+        if record_in.nc_raised:
+            defect_desc = record_in.nc_description or record_in.notes or f"Non-conformance on Motor {record_in.motor_serial_number or record_in.machine_id}"
+            cat = record_in.defect_category or "Mechanical"
+            
+            # Default quality engineer (user id 4 = Priya S. / Senior QE or admin)
+            qe = db.query(User).join(User.role).filter(User.role.has(name="Quality Engineer")).first()
+            qe_id = qe.id if qe else record_in.operator_id
+
+            # Create Quality Record
+            quality_rec = QualityRecord(
+                production_record_id=record.id,
+                machine_id=record_in.machine_id,
+                defect_description=defect_desc,
+                defect_category=cat,
+                date_of_occurrence=record_in.date,
+                responsible_department="Production",
+                severity="HIGH" if record_in.test_result.upper() == "FAIL" else "MEDIUM",
+                rework_minutes=record.rework_time,
+                created_by_id=user_id or record_in.operator_id
+            )
+            db.add(quality_rec)
+            db.flush()
+
+            # Auto-generate formal NC Ticket
+            year = datetime.now(timezone.utc).year
+            last_nc = db.query(NCRecord).filter(NCRecord.nc_number.like(f"NC-{year}-%")).order_by(NCRecord.id.desc()).first()
+            if last_nc and last_nc.nc_number:
+                try:
+                    seq = int(last_nc.nc_number.split("-")[-1]) + 1
+                except Exception:
+                    seq = 1
+            else:
+                seq = 1
+            nc_num = f"NC-{year}-{seq:04d}"
+
+            nc_rec = NCRecord(
+                nc_number=nc_num,
+                quality_record_id=quality_rec.id,
+                production_record_id=record.id,
+                machine_id=record_in.machine_id,
+                title=f"NC on Run #{record.id} ({record_in.motor_serial_number or 'Motor'}): {cat}",
+                description=defect_desc,
+                defect_category=cat,
+                classification="CRITICAL" if record_in.test_result.upper() == "FAIL" else "MAJOR",
+                responsible_department="Production",
+                quality_engineer_id=qe_id,
+                status="OPEN"
+            )
+            db.add(nc_rec)
+            db.flush()
+
         db.commit()
         db.refresh(record)
 
-        # 4. Audit Log
+        # 5. Audit Log
         log_audit(
             db=db,
             action="CREATE",
@@ -156,7 +212,7 @@ class ProductionService:
         if end_date:
             query = query.filter(ProductionRecord.date <= end_date)
         
-        # Free-text search on Machine code or Customer name
+        # Free-text search on Machine code, Customer name, WO Number, or Motor Serial
         if search:
             search_pattern = f"%{search}%"
             query = query.join(ProductionRecord.machine).join(ProductionRecord.customer).filter(
@@ -164,7 +220,9 @@ class ProductionService:
                     Machine.machine_code.ilike(search_pattern),
                     Machine.name.ilike(search_pattern),
                     Customer.customer_name.ilike(search_pattern),
-                    Customer.customer_code.ilike(search_pattern)
+                    Customer.customer_code.ilike(search_pattern),
+                    ProductionRecord.wo_number.ilike(search_pattern),
+                    ProductionRecord.motor_serial_number.ilike(search_pattern)
                 )
             )
 

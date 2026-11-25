@@ -10,6 +10,8 @@ export default function ProductionEntryForm({ dropdowns, onRecordCreated, curren
 
   const initialForm = {
     date: todayStr,
+    wo_number: '',
+    motor_serial_number: '',
     machine_id: dropdowns.machines[0]?.id || '',
     frame_id: dropdowns.frames[0]?.id || '',
     shift_id: dropdowns.shifts[0]?.id || '',
@@ -22,6 +24,9 @@ export default function ProductionEntryForm({ dropdowns, onRecordCreated, curren
     dismantling_time: 10.0,
     test_result: 'PASS',
     nc_raised: false,
+    rework_hours: '',
+    nc_description: '',
+    defect_category: 'Mechanical',
     rework_time: 0.0,
     notes: ''
   };
@@ -67,6 +72,8 @@ export default function ProductionEntryForm({ dropdowns, onRecordCreated, curren
     try {
       const payload = {
         date: formData.date,
+        wo_number: formData.wo_number.trim() || undefined,
+        motor_serial_number: formData.motor_serial_number.trim() || undefined,
         machine_id: parseInt(formData.machine_id),
         frame_id: parseInt(formData.frame_id),
         shift_id: parseInt(formData.shift_id),
@@ -81,6 +88,9 @@ export default function ProductionEntryForm({ dropdowns, onRecordCreated, curren
         cycle_time_hours: cycleTimeHours,
         test_result: formData.test_result,
         nc_raised: Boolean(formData.nc_raised),
+        rework_hours: formData.nc_raised && formData.rework_hours !== '' ? parseFloat(formData.rework_hours) : undefined,
+        nc_description: formData.nc_raised ? formData.nc_description.trim() : undefined,
+        defect_category: formData.nc_raised ? formData.defect_category : undefined,
         rework_time: parseFloat(formData.rework_time) || 0.0,
         notes: formData.notes
       };
@@ -134,7 +144,7 @@ export default function ProductionEntryForm({ dropdowns, onRecordCreated, curren
       )}
 
       <form onSubmit={handleSubmit} className="form-grid">
-        {/* ROW 1: Date, Machine, Frame, Shift */}
+        {/* ROW 1: Date, WO Number, Motor Serial, Test Rig (Machine) */}
         <div className="form-group">
           <label className="form-label"><Calendar size={14} /> Date *</label>
           <input
@@ -148,7 +158,31 @@ export default function ProductionEntryForm({ dropdowns, onRecordCreated, curren
         </div>
 
         <div className="form-group">
-          <label className="form-label"><Cpu size={14} /> Machine Number *</label>
+          <label className="form-label"><Wrench size={14} /> Work Order (WO Number)</label>
+          <input
+            type="text"
+            name="wo_number"
+            placeholder="e.g. WO-2026-001"
+            className="form-input"
+            value={formData.wo_number}
+            onChange={handleChange}
+          />
+        </div>
+
+        <div className="form-group">
+          <label className="form-label"><Cpu size={14} /> Motor Serial Number</label>
+          <input
+            type="text"
+            name="motor_serial_number"
+            placeholder="e.g. 9Y812001 / LJS3HG26"
+            className="form-input"
+            value={formData.motor_serial_number}
+            onChange={handleChange}
+          />
+        </div>
+
+        <div className="form-group">
+          <label className="form-label"><Cpu size={14} /> Physical Test Bench *</label>
           <select
             name="machine_id"
             required
@@ -162,6 +196,7 @@ export default function ProductionEntryForm({ dropdowns, onRecordCreated, curren
           </select>
         </div>
 
+        {/* ROW 2: Frame, Shift, Customer, Test Result */}
         <div className="form-group">
           <label className="form-label"><Wrench size={14} /> Frame *</label>
           <select
@@ -192,7 +227,6 @@ export default function ProductionEntryForm({ dropdowns, onRecordCreated, curren
           </select>
         </div>
 
-        {/* ROW 2: Customer, Operator, Supervisor, Test Result */}
         <div className="form-group">
           <label className="form-label"><Building2 size={14} /> Customer *</label>
           <select
@@ -208,6 +242,21 @@ export default function ProductionEntryForm({ dropdowns, onRecordCreated, curren
           </select>
         </div>
 
+        <div className="form-group">
+          <label className="form-label">Test Result *</label>
+          <select
+            name="test_result"
+            className="form-select"
+            value={formData.test_result}
+            onChange={handleChange}
+          >
+            <option value="PASS">PASS (Acceptable)</option>
+            <option value="FAIL">FAIL (Non-Compliant)</option>
+            <option value="CONDITIONAL">CONDITIONAL (Observation)</option>
+          </select>
+        </div>
+
+        {/* ROW 3: Operator & Supervisor */}
         <div className="form-group">
           <label className="form-label"><UserCheck size={14} /> Operator *</label>
           <select
@@ -235,20 +284,6 @@ export default function ProductionEntryForm({ dropdowns, onRecordCreated, curren
             {dropdowns.supervisors.map(s => (
               <option key={s.id} value={s.id}>{s.label}</option>
             ))}
-          </select>
-        </div>
-
-        <div className="form-group">
-          <label className="form-label">Test Result *</label>
-          <select
-            name="test_result"
-            className="form-select"
-            value={formData.test_result}
-            onChange={handleChange}
-          >
-            <option value="PASS">PASS (Acceptable)</option>
-            <option value="FAIL">FAIL (Non-Compliant)</option>
-            <option value="CONDITIONAL">CONDITIONAL (Observation)</option>
           </select>
         </div>
 
@@ -312,7 +347,7 @@ export default function ProductionEntryForm({ dropdowns, onRecordCreated, curren
         </div>
 
         {/* ROW 4: Quality & NC Flags */}
-        <div className="form-group checkbox-group">
+        <div className="form-group checkbox-group full-width">
           <label className="checkbox-label">
             <input
               type="checkbox"
@@ -325,18 +360,57 @@ export default function ProductionEntryForm({ dropdowns, onRecordCreated, curren
           <small className="help-text">Check if defect or deviation was identified during test run.</small>
         </div>
 
-        <div className="form-group">
-          <label className="form-label">Rework Time (min)</label>
-          <input
-            type="number"
-            step="0.5"
-            min="0"
-            name="rework_time"
-            className="form-input"
-            value={formData.rework_time}
-            onChange={handleChange}
-          />
-        </div>
+        {/* Dynamic TEST BED Fields when NC is Raised */}
+        {formData.nc_raised && (
+          <div className="nc-inline-section full-width card-inner" style={{ background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: '8px', padding: '16px', marginBottom: '16px' }}>
+            <h4 style={{ color: '#991B1B', margin: '0 0 12px 0', fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <AlertCircle size={16} /> Non-Conformance Details (Auto-spawns Quality Ticket)
+            </h4>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '12px' }}>
+              <div className="form-group">
+                <label className="form-label" style={{ color: '#991B1B' }}>Rework Hours (TEST BED Format)</label>
+                <input
+                  type="number"
+                  step="0.25"
+                  min="0"
+                  name="rework_hours"
+                  placeholder="e.g. 1.5 (auto-converts to 90 min)"
+                  className="form-input"
+                  value={formData.rework_hours}
+                  onChange={handleChange}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label" style={{ color: '#991B1B' }}>Defect Category *</label>
+                <select
+                  name="defect_category"
+                  className="form-select"
+                  value={formData.defect_category}
+                  onChange={handleChange}
+                >
+                  <option value="Mechanical">Mechanical (Vibration, Runout, Imbalance)</option>
+                  <option value="Electrical">Electrical (Insulation, Resistance, Sparking)</option>
+                  <option value="Frame Defect">Frame Defect (Housing, Terminal Box, Gasket)</option>
+                  <option value="Assembly">Assembly (Torque, Misalignment, Loose Parts)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="form-group full-width">
+              <label className="form-label" style={{ color: '#991B1B' }}>NC Description (from TEST BED template) *</label>
+              <textarea
+                name="nc_description"
+                rows="2"
+                required={formData.nc_raised}
+                className="form-textarea"
+                placeholder="Describe observed defect, physical anomaly, or failure mode..."
+                value={formData.nc_description}
+                onChange={handleChange}
+              />
+            </div>
+          </div>
+        )}
 
         <div className="form-group full-width">
           <label className="form-label">Notes & Observations</label>
