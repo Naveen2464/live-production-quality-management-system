@@ -29,6 +29,7 @@ ENV/
 
 # Database files
 *.db
+*.db.backup
 *.sqlite
 *.sqlite3
 nidec_local.db

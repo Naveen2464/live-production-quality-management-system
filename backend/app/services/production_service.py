@@ -24,10 +24,21 @@ class ProductionService:
         return total, hours
 
     @classmethod
-    def check_duplicate(cls, db: Session, machine_id: int, date_val: Any, shift_id: int, exclude_id: Optional[int] = None) -> None:
+    def check_duplicate(
+        cls,
+        db: Session,
+        machine_id: int,
+        date_val: Any,
+        shift_id: int,
+        motor_serial_number: Optional[str] = None,
+        exclude_id: Optional[int] = None
+    ) -> None:
         """
-        Enforces business rule: No duplicate active record for the same machine,
-        date, and shift unless the previous record was REJECTED.
+        Enforces business duplicate rule:
+        1. If motor_serial_number is provided, prevents duplicate testing of the SAME motor
+           on the same test bench, date, and shift. Multiple distinct motors on the same bench
+           during the same shift are fully supported and permitted.
+        2. If motor_serial_number is not provided (legacy/fallback), checks (machine_id, date, shift).
         """
         query = db.query(ProductionRecord).filter(
             ProductionRecord.machine_id == machine_id,
@@ -38,16 +49,30 @@ class ProductionService:
         if exclude_id:
             query = query.filter(ProductionRecord.id != exclude_id)
         
-        existing = query.first()
-        if existing:
-            machine = db.query(Machine).filter(Machine.id == machine_id).first()
-            shift = db.query(Shift).filter(Shift.id == shift_id).first()
-            machine_name = machine.machine_code if machine else str(machine_id)
-            shift_name = shift.shift_name if shift else str(shift_id)
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Duplicate Record: Machine '{machine_name}' has an active production record on {date_val} for {shift_name} (Record ID #{existing.id})."
-            )
+        if motor_serial_number and motor_serial_number.strip():
+            # Check duplicate of the specific motor unit
+            query = query.filter(ProductionRecord.motor_serial_number == motor_serial_number.strip())
+            existing = query.first()
+            if existing:
+                machine = db.query(Machine).filter(Machine.id == machine_id).first()
+                shift = db.query(Shift).filter(Shift.id == shift_id).first()
+                machine_name = machine.machine_code if machine else str(machine_id)
+                shift_name = shift.shift_name if shift else str(shift_id)
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Duplicate Record: Motor '{motor_serial_number}' has already been recorded on Test Bench '{machine_name}' on {date_val} for {shift_name} (Record ID #{existing.id})."
+                )
+        else:
+            existing = query.first()
+            if existing:
+                machine = db.query(Machine).filter(Machine.id == machine_id).first()
+                shift = db.query(Shift).filter(Shift.id == shift_id).first()
+                machine_name = machine.machine_code if machine else str(machine_id)
+                shift_name = shift.shift_name if shift else str(shift_id)
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Duplicate Record: Machine '{machine_name}' has an active production record on {date_val} for {shift_name} (Record ID #{existing.id})."
+                )
 
     @classmethod
     def create_record(
@@ -60,7 +85,13 @@ class ProductionService:
         ip_address: Optional[str] = None
     ) -> ProductionRecord:
         # 1. Enforce Duplicate Prevention
-        cls.check_duplicate(db, record_in.machine_id, record_in.date, record_in.shift_id)
+        cls.check_duplicate(
+            db,
+            record_in.machine_id,
+            record_in.date,
+            record_in.shift_id,
+            motor_serial_number=record_in.motor_serial_number
+        )
 
         # 2. Strict Backend Time Calculation
         total_time, cycle_hours = cls.calculate_cycle_times(
@@ -275,12 +306,13 @@ class ProductionService:
                 detail="Approved records cannot be modified without Supervisor or Administrator authorization."
             )
 
-        # Check duplicate if machine, date, or shift changed
+        # Check duplicate if machine, date, shift, or serial changed
         new_machine = update_in.machine_id or record.machine_id
         new_date = update_in.date or record.date
         new_shift = update_in.shift_id or record.shift_id
-        if (new_machine != record.machine_id or new_date != record.date or new_shift != record.shift_id):
-            cls.check_duplicate(db, new_machine, new_date, new_shift, exclude_id=record.id)
+        new_serial = update_in.motor_serial_number if update_in.motor_serial_number is not None else record.motor_serial_number
+        if (new_machine != record.machine_id or new_date != record.date or new_shift != record.shift_id or new_serial != record.motor_serial_number):
+            cls.check_duplicate(db, new_machine, new_date, new_shift, motor_serial_number=new_serial, exclude_id=record.id)
 
         prev_values = {
             "static_time": record.static_time,

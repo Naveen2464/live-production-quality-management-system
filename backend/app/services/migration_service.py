@@ -133,6 +133,7 @@ class MigrationService:
 
         default_operator = db.query(User).filter(User.role_id == 5).first() or db.query(User).first()
         default_supervisor = db.query(User).filter(User.role_id == 2).first() or db.query(User).first()
+        default_machine = db.query(Machine).filter(Machine.is_active == True).first()
         default_frame = db.query(Frame).first()
         default_shift = db.query(Shift).first()
         default_customer = db.query(Customer).first()
@@ -173,12 +174,21 @@ class MigrationService:
                     continue
 
                 matched_machine = machines_cache.get(mach_raw.upper())
+                motor_serial = None
                 if not matched_machine:
                     # Try partial match (e.g. "M-101" inside "Test Bed 01")
                     for k, m_obj in machines_cache.items():
                         if k in mach_raw.upper() or mach_raw.upper() in m_obj.name.upper():
                             matched_machine = m_obj
                             break
+
+                # If the string starts with machine rig prefix like "M-", it is an invalid machine code
+                is_explicit_rig_code = mach_raw.upper().startswith("M-") or mach_raw.upper().startswith("RIG") or mach_raw.upper().startswith("TB-")
+                if not matched_machine and not is_explicit_rig_code:
+                    # Company pattern: 'Machine Number' in production workbook contains motor serial
+                    # If not a registered test rig bench, treat as tested motor serial and map to default active test rig
+                    motor_serial = mach_raw
+                    matched_machine = default_machine or db.query(Machine).filter(Machine.is_active == True).first()
 
                 if not matched_machine:
                     errors.append(ImportErrorItem(
@@ -194,27 +204,34 @@ class MigrationService:
                 shift_raw = str(row.get("Shift") or row.get("Work Shift") or "Shift A").strip()
                 matched_shift = shifts_cache.get(shift_raw.upper()) or default_shift
 
-                # Duplicate Check: Within the uploaded spreadsheet
-                sheet_key = (matched_machine.id, parsed_date, matched_shift.id)
+                # Duplicate Check: Within the uploaded spreadsheet (by serial if present, else by rig)
+                if motor_serial:
+                    sheet_key = (matched_machine.id, parsed_date, matched_shift.id, motor_serial)
+                else:
+                    sheet_key = (matched_machine.id, parsed_date, matched_shift.id, None)
+
                 if sheet_key in seen_in_sheet:
                     duplicates_count += 1
                     errors.append(ImportErrorItem(
                         row_number=row_num,
                         error_type="DUPLICATE_IN_FILE",
                         field_name="Machine Number",
-                        error_message=f"Duplicate test run in same spreadsheet for {matched_machine.machine_code} on {parsed_date} ({matched_shift.shift_name}).",
+                        error_message=f"Duplicate test run in same spreadsheet for {motor_serial or matched_machine.machine_code} on {parsed_date} ({matched_shift.shift_name}).",
                         raw_data=raw_row
                     ))
                     continue
                 seen_in_sheet.add(sheet_key)
 
                 # Duplicate Check: Against existing database records
-                db_dup = db.query(ProductionRecord).filter(
+                dup_query = db.query(ProductionRecord).filter(
                     ProductionRecord.machine_id == matched_machine.id,
                     ProductionRecord.date == parsed_date,
                     ProductionRecord.shift_id == matched_shift.id,
                     ProductionRecord.approval_status != ApprovalStatusEnum.REJECTED.value
-                ).first()
+                )
+                if motor_serial:
+                    dup_query = dup_query.filter(ProductionRecord.motor_serial_number == motor_serial)
+                db_dup = dup_query.first()
 
                 if db_dup:
                     duplicates_count += 1
@@ -243,10 +260,10 @@ class MigrationService:
                 matched_sup = users_cache.get(sup_raw.upper()) or default_supervisor
 
                 # Timings
-                static_t = cls._parse_float(row.get("Static Testing Time") or row.get("Static Time") or row.get("static_time"))
-                mount_t = cls._parse_float(row.get("Mounting Time") or row.get("mounting_time"))
-                rot_t = cls._parse_float(row.get("Rotational Testing Time") or row.get("Rotational Time") or row.get("rotational_time"))
-                dism_t = cls._parse_float(row.get("Dismantling Time") or row.get("dismantling_time"))
+                static_t = cls._parse_float(row.get("Static test cycle time") or row.get("Static Testing Time") or row.get("Static Time") or row.get("static_time"))
+                mount_t = cls._parse_float(row.get("Machine movement & mounting time") or row.get("Mounting Time") or row.get("mounting_time"))
+                rot_t = cls._parse_float(row.get("Rotational test cycle time") or row.get("Rotational Testing Time") or row.get("Rotational Time") or row.get("rotational_time"))
+                dism_t = cls._parse_float(row.get("Dismantelling time") or row.get("Dismantling Time") or row.get("dismantling_time"))
 
                 if any(t < 0 for t in (static_t, mount_t, rot_t, dism_t)):
                     errors.append(ImportErrorItem(
@@ -261,16 +278,19 @@ class MigrationService:
                 total_calc = round(static_t + mount_t + rot_t + dism_t, 2)
                 cycle_calc = round(total_calc / 60.0, 4)
 
-                test_res = str(row.get("Test Result") or row.get("Result") or "PASS").strip().upper()
+                test_res = str(row.get("Test results") or row.get("Test Result") or row.get("Result") or "PASS").strip().upper()
                 if test_res not in ("PASS", "FAIL", "CONDITIONAL"):
                     test_res = "PASS"
 
-                nc_raised = cls._parse_bool(row.get("NC Raised") or row.get("NC Raised (Yes/No)"))
-                rework_t = max(0.0, cls._parse_float(row.get("Rework Time") or row.get("rework_time"), default=0.0))
+                nc_val_raw = str(row.get("NC Raised") or row.get("NC") or "").strip().upper()
+                nc_raised = "YES" in nc_val_raw or "RAISED" in nc_val_raw
+                rework_t = max(0.0, cls._parse_float(row.get("Rework time(in mins)") or row.get("Rework Time") or row.get("rework_time"), default=0.0))
                 notes_val = str(row.get("Notes") or row.get("Remarks") or "").strip() or None
 
                 valid_records.append({
                     "date": parsed_date,
+                    "wo_number": str(row.get("WO Number") or "").strip() or None,
+                    "motor_serial_number": motor_serial,
                     "machine_id": matched_machine.id,
                     "machine_code": matched_machine.machine_code,
                     "frame_id": matched_frame.id,
@@ -309,16 +329,23 @@ class MigrationService:
                 if not matched_machine:
                     matched_machine = db.query(Machine).first()
 
-                desc_val = str(row.get("Defect Description") or row.get("Description") or row.get("Issue") or "").strip()
+                desc_val = str(row.get("Defect Description") or row.get("Description") or row.get("NC Description") or row.get("Issue") or "").strip()
+                nc_raised_val = str(row.get("NC Raised") or row.get("NC") or "").strip().upper()
+                
+                # If Quality workbook has NC Raised = 'NC RAISED' but no explicit description text,
+                # construct informative default defect description based on motor serial and customer
                 if not desc_val or len(desc_val) < 3:
-                    errors.append(ImportErrorItem(
-                        row_number=row_num,
-                        error_type="MISSING_DESCRIPTION",
-                        field_name="Defect Description",
-                        error_message="Defect description cannot be blank.",
-                        raw_data=raw_row
-                    ))
-                    continue
+                    if "RAISED" in nc_raised_val or "YES" in nc_raised_val:
+                        desc_val = f"Quality defect logged on motor {mach_raw} during production testing"
+                    else:
+                        errors.append(ImportErrorItem(
+                            row_number=row_num,
+                            error_type="NO_NC_OBSERVED",
+                            field_name="NC Raised",
+                            error_message="Row is marked NO NC and contains no non-conformance observation.",
+                            raw_data=raw_row
+                        ))
+                        continue
 
                 cat_val = str(row.get("Defect Category") or row.get("Category") or "Mechanical").strip()
                 dept_val = str(row.get("Responsible Department") or row.get("Department") or "Quality Assurance").strip()
